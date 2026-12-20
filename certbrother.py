@@ -4,20 +4,20 @@ Author: @davidlebr1, updated by @yaleman Apr 2023
 """
 
 import json
-from pathlib import Path
 import re
-from ssl import SSLCertVerificationError
 import sys
-from typing import Any, Dict, Optional, Tuple
+from pathlib import Path
+from ssl import SSLCertVerificationError
+from typing import Any
 
 import click
-from loguru import logger
-from pydantic import Field
-from pydantic_settings import SettingsConfigDict, BaseSettings
 import requests.exceptions
-from requests_html import HTMLSession
 import urllib3
 import urllib3.exceptions
+from loguru import logger
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from requests_html import HTMLSession
 
 # Remove insecure warning
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -36,11 +36,11 @@ class AppConfig(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
-    def url(self, endpoint: Optional[str] = None) -> str:
+    def url(self, endpoint: str | None = None) -> str:
         """get the base URL for the device"""
         if endpoint is None:
-            return "{}://{}".format(self.protocol, self.hostname)
-        return "{}://{}{}".format(self.protocol, self.hostname, endpoint)
+            return f"{self.protocol}://{self.hostname}"
+        return f"{self.protocol}://{self.hostname}{endpoint}"
 
 
 class AuthError(Exception):
@@ -87,7 +87,7 @@ def authenticate(session: Any, config: AppConfig) -> None:
         logger.success("Login OK")
 
 
-def get_certs(session: HTMLSession, config: AppConfig) -> Dict[int, Dict[str, Any]]:
+def get_certs(session: HTMLSession, config: AppConfig) -> dict[int, dict[str, Any]]:
     """get the list of certificates"""
     response = session.get(
         config.url("/net/security/certificate/certificate.html"),
@@ -95,7 +95,7 @@ def get_certs(session: HTMLSession, config: AppConfig) -> Dict[int, Dict[str, An
     )
 
     results = {}
-    rows = response.html.xpath("//tr")  # ty:ignore[unresolved-attribute]
+    rows = response.html.xpath("//tr")  # ty:ignore[missing-attribute]
     for row in rows:
         if "Export" not in row.text:
             # we've got the header
@@ -119,7 +119,7 @@ def get_certs(session: HTMLSession, config: AppConfig) -> Dict[int, Dict[str, An
     return results
 
 
-def delete_expired(session: Any, config: AppConfig, certs: Dict[int, Any]) -> None:
+def delete_expired(session: Any, config: AppConfig, certs: dict[int, Any]) -> None:
     """deletes all the expired certs"""
     for idx, cert in certs.items():
         if not cert["expired"]:
@@ -179,7 +179,7 @@ def upload_cert(session: Any, config: AppConfig) -> None:
         verify=False,
     )
     token = (
-        response.html.xpath('//div[contains(@class, "CSRFToken")]')[0]  #
+        response.html.xpath('//div[contains(@class, "CSRFToken")]')[0]
         .xpath("//input")[0]
         .attrs["value"]
     )
@@ -220,17 +220,15 @@ def upload_cert(session: Any, config: AppConfig) -> None:
         "Accept-Language": "en-CA,en-US;q=0.7,en;q=0.3",
     }
 
-    paramsMultipart = {
-        file_field: open(config.certificate_path, "rb"),
-    }
-    response = session.post(
-        config.url("/net/security/certificate/import.html"),
-        data=payload,
-        files=paramsMultipart,
-        headers=headers,
-        allow_redirects=True,
-        verify=False,
-    )
+    with open(config.certificate_path, "rb") as certificate:
+        response = session.post(
+            config.url("/net/security/certificate/import.html"),
+            data=payload,
+            files={file_field: certificate},
+            headers=headers,
+            allow_redirects=True,
+            verify=False,
+        )
     logger.debug("Upload response: {}", response.text)
 
     error = response.html.find("div", containing="rejected")
@@ -245,7 +243,7 @@ def upload_cert(session: Any, config: AppConfig) -> None:
         logger.success("The certificate has been successfully uploaded!")
 
 
-def get_error(response: Any, exception: Any, message: str) -> Optional[Any]:
+def get_error(response: Any, exception: Any, message: str) -> Any | None:
     error = response.html.find("div", containing="rejected")
     if not error:
         error = response.html.xpath('//p[@class="errorMessage"]')
@@ -259,7 +257,7 @@ def get_error(response: Any, exception: Any, message: str) -> Optional[Any]:
 def get_csrf_token(response: Any) -> str:
     """Gets the CSRF token"""
     token: str = (
-        response.html.xpath('//div[contains(@class, "CSRFToken")]')[0]  #
+        response.html.xpath('//div[contains(@class, "CSRFToken")]')[0]
         .xpath("//input")[0]
         .attrs["value"]
     )
@@ -295,9 +293,7 @@ def select_cert(session: Any, config: AppConfig) -> None:
     }
     for field in input_fields:
         logger.debug("{}", field)
-        if field.attrs.get("type") == "password":
-            payload[field.attrs["name"]] = config.certificate_password
-        elif field.attrs.get("id") == "hidden_cert_import_password":
+        if field.attrs.get("type") == "password" or field.attrs.get("id") == "hidden_cert_import_password":
             payload[field.attrs["name"]] = config.certificate_password
         else:
             if field.attrs.get("checked"):
@@ -353,7 +349,7 @@ def select_cert(session: Any, config: AppConfig) -> None:
 
 def startup(
     debug: bool, skip_auth: bool = False
-) -> Tuple[
+) -> tuple[
     HTMLSession,
     AppConfig,
 ]:
@@ -393,7 +389,7 @@ def update(debug: bool = False) -> bool:
     # grab the list of certs
     certs = get_certs(session, config)
     if not Path(config.certificate_path).exists():
-        print("Couldn't find certificate at {}, bailing!".format(config.certificate_path))
+        print(f"Couldn't find certificate at {config.certificate_path}, bailing!")
         sys.exit(1)
     delete_expired(session, config, certs)
 
@@ -450,7 +446,7 @@ def show(debug: bool = False, json_format: bool = False) -> bool:
 @click.command()
 @click.option("-h", "--hostname")
 @click.option("-d", "--debug", is_flag=True, default=False, help="Debug mode.")
-def ping(hostname: Optional[str] = None, debug: bool = False) -> None:
+def ping(hostname: str | None = None, debug: bool = False) -> None:
     """Check to see if you can connect"""
     session, config = startup(debug, skip_auth=True)
 
@@ -481,7 +477,7 @@ def check(debug: bool = False) -> None:
     try:
         certs = get_certs(session, config)
         has_expired = False
-        for _, cert in certs.items():
+        for cert in certs.values():
             if cert["expired"]:
                 has_expired = True
 
